@@ -1,12 +1,44 @@
 # CLAUDE.md — Agent context for MuJoCo-PAT
 
-Read this before making any changes.
+Read this before making any changes. This file holds the **rules**: what must stay
+true, and the recipes for extending the code. The reasoning and measurements
+behind them live elsewhere:
+
+| File | Holds |
+|---|---|
+| `README.md` | what exists, build, run |
+| `docs/TUTORIAL.md` | a guided first session (run, drive, switch law, score offline, test) |
+| `docs/DESIGN_NOTES.md` | derivations, measurements, known limitations, "Settled by measurement" |
+| `docs/REALTIME.md` | loop timing, realtime scheduling, Jetson deployment |
+| `docs/HANDOVER.md` | state at the end of the thesis, open problems, roadmap |
+| `tools/thesis_eval/README.md` | the controller comparison and its findings |
+
+Code comments and YAML written before December 2026 cite sections of "the
+README" ("Constraint configuration", "Settled by measurement", "What the gain
+costs", "Realtime scheduling, measured", the warm-start table, the realtime
+section). Those sections are now in `docs/DESIGN_NOTES.md` (control, observer,
+estimator, settled decisions) and `docs/REALTIME.md` (timing). The comments in
+config files and library headers were left as they are on purpose: editing them
+changes the hashes that `run_study.py`'s cache is keyed on.
 
 ## What this repo is
 
 MuJoCo-PAT is a ROS 2 workspace (C++17 core, Python launch only) simulating a
 planar air-bearing table for ISAM proximity operations research.
-Physics: MuJoCo 3. Control: PID (MVP) → LQR → MPC. Navigation: direct (MVP) → EKF.
+Physics: MuJoCo 3. Base control: PID (LQR/MPC future). Base navigation: direct,
+EKF, IMU EKF. Arm control: NMPC (SQP / LMPC), OMPC, SMC.
+
+## Glossary
+
+| Term | Means |
+|---|---|
+| SQP-NMPC, `sqp` | `nmpc_node` with `full_nonlinear: true`: multiple-shooting SQP |
+| LMPC, `iter` | `nmpc_node` with `full_nonlinear: false`: iterative linearisation |
+| bench / offline | `contact_bench`: one process, no ROS, simulated time waits for the controller, deterministic |
+| live | the deployed ROS 2 nodes against `pat_simulation` in real time (`tools/thesis_eval/live/`) |
+| twin | the bench run of a live cell's exact scenario, sensors and seed |
+| shipped / tuned | the committed YAMLs / those plus `tools/thesis_eval/tuned.json`'s overrides (what the thesis reports) |
+| Tier 1 / 2 / 3 | failure handling: replay the last accepted plan (NMPC only) / safe mode, joint damping `τ = −kd·q̇`, auto-recovers / safe mode latched |
 
 ## Package scope
 
@@ -19,9 +51,70 @@ Physics: MuJoCo 3. Control: PID (MVP) → LQR → MPC. Navigation: direct (MVP) 
 | `pat_simulation` | ✅ | MuJoCo simulation node (the hardware stand-in). `/chaser/imu` publishes from the physics loop at `imu_rate_hz` (default = `pub_rate_hz`); every sensor channel is built with the period it is actually advanced at, since `delay_s` / `rate_hz` / `bias_walk_std` are counted in calls. `config/sensors_flight.yaml` is a flight-sensing overlay (`sensor_profile:=`); `nav_bench` scores `pat_gnc`'s estimator against MuJoCo truth offline and deterministically (`--seeds N` for NEES consistency, `--no-position`, `--latency-scale`). |
 | `pat_gnc` | ✅ | IController + INavigator; PID, DirectNav, EKF, and `ImuEkf` (`navigation/imu_ekf.hpp`): the IMU-driven error-state EKF for flight sensing — gyro/accel bias states, late measurements placed by exact state-history replay, χ² gating, allocation-free. Two executables share one navigator factory (`src/navigator_factory.hpp`): `gnc_node` (navigator + PID station-keeping, thrusts) and `nav_node` (navigator only; `navigator: raw` is `RawFlightNavigator`, the flight sensors with no estimator, kept identical to `contact_bench --state-source raw`; on its own `SCHED_FIFO` thread via `pat_rt`, publishes `/chaser/nav/odom`, safe alongside `pat_arm_control`). `nav_node` times a worst-case replay at startup and refuses a `imu_ekf.history_len` / `nav_hz` it cannot meet. **PID gains / `planar_dynamics.hpp` still tuned for a 15 kg chaser — the bus is now 49 kg; retune pending.** |
 | `pat_robotics` | ✅ | IJointController + JointPID + ArmController, arm_control_node. IManipulator (FK/IK/Jacobian) still a stub |
-| `pat_arm_control` | 🟡 | Dual-arm task-space control (port of VORTEX `fswAlgorithms/jointControl`), one node type per law: `nmpc_node` (below), `ompc_node` (one-step MPC, `ArmOMPC`) and `smc_node` (sliding mode, `ArmSMC`, **re-derived rather than copied: VORTEX's signs cannot give a stable surface**, see the header and the README's "Control laws"). OMPC and SMC are closed-form `OneStepController`s (`control/one_step_controller.h`): no solver, no state between ticks, 1 allocation per tick; the torque limit is a clamp, not a constraint. SMC rails the 0.25 N·m limit even at 1× speed, so its switching gain `ρ` wants a real look before it is used. The NMPC: both planar (x,y,θz) paths are functional against the acados/HPIPM QP — iterative linearization (`nmpc.yaml`'s `full_nonlinear: false`) and multiple-shooting SQP (`full_nonlinear: true`); tuning is in progress, so the active `nmpc.yaml` block moves. Weights `Q_pos`/`Q_vel`/`R` are `[x, y, θz]` and **all three components apply**. A failed or non-finite solve enters a sticky joint-damping safe mode (`safe_mode.*`) rather than substituting an approximate command; the joint and torque constraint groups are independently soft or hard (`qp.soft_joint_limits`/`soft_torque_limits`). The default is a **soft box with hard torque rows**: the box's slack is the only thing that recovers a joint parked outside its limit, while soft torque rows are HPIPM's fragile group near infeasibility and collapse on aarch64 (21.7% availability against 96.7%) — see the README's "Constraint configuration", and do not change either without re-running `DISABLED_ConstraintStudy.Ladder` on both architectures. `relax_box_to_contain_x0` applies to a hard BOX only — never make the box hard without it, and leave it off with a soft box, where it weakens the slack that does the restoring. The rollout's position clamp goes to the MJCF range, NOT the configured margin: clamping to the margin makes the joint box vacuous (see the README's "Settled by measurement"). The control path is allocation-free apart from `computeControl`'s returned vector (one per tick), which matters for the realtime Jetson deployment; keep it that way — `RealtimeProfile.ControlTickAllocationCountIsBounded` and `SteadyStateTicksDoNotKeepAllocating` fail if a per-node allocation comes back, and `DISABLED_AllocStudy.Attribution` locates it. Still open: solve time can exceed the control period at high `control_hz`. `ee_target_publisher` is a stand-in mission node (`pattern: waypoints` loop, or a `circle` / sharp-cornered `rectangle` trajectory for both arms); a real planner is still future work. **Trajectory following:** a sampled window on `ee_trajectory` (`reference/reference_window.h`; shapes in `reference/reference_trajectory.h`, its own dependency-free library) is scored per horizon node at `t_now + k·Ts`, with `t_now` the joint_states stamp, never the ROS clock on the control thread; `reference_preview: false` is the reactive baseline. With no window every node gets the static setpoint, so the setpoint path is bit-identical to before (`Reference.AConstantWindowIsExactlyTheStaticSetpoint`) — keep it that way. The preview wins 3–14× up to ~3× the default speed; past ~4× the hard torque rows go infeasible and solves fail (README "Trajectory following"). `contact_bench --trajectory circle|rectangle --ab-preview|--sweep-speed` measures it deterministically. **Teleop:** `ee_teleop_node` (built only where X11 exists; not in any launch file — needs a display and its own terminal) reads held keys and publishes `ee_teleop` intent; `ee_target_publisher` `pattern: teleop` turns the latest command into windows via `reference/teleop_reference.h` (limits, box, homing; key logic in `reference/teleop_keys.h`, both dependency-free and unit-tested). Each window predicts the latest command held, never a queue of past ones — keep it that way. Never convert message stamps with `rclcpp::Time`/`Duration` in the arm node — they throw on negative values and kill the controller; use `toSeconds`. A momentum disturbance observer (`observers/momentum_observer.h`) runs on its own RT thread (`rt_cpus_observer`) and publishes `/chaser/arm/<side>/disturbance`; it is selected by `observer: "momentum"` and defaults to `"none"`. Its estimate can be fed into the command (`observer.ff_gain`, capped by `ff_max_frac`, rate-limited by `ff_slew`, zeroed in safe mode), but **`ff_gain` ships at 0 and must stay there until velocity sensing is characterised**: at σ = 0.01 rad/s the estimate noise is ~0.52 N·m against a feedforward cap of 0.075 N·m (0.3 × the 0.25 N·m torque limit), so the command would saturate on noise. The 92% model-error tracking recovery in the README was measured on exact measurements and is an upper bound. `observer.gain: 20` is settled by measurement (see the README's "What the gain costs"). Observer scoring is offline in `contact_bench` (deterministic; modes: contact, `--drag`, `--mass-scale`/`--osc`, `--ab-ff`), not against the live stack, whose run-to-run variance swamps the comparison. |
+| `pat_arm_control` | ✅ | Dual-arm task-space control (port of VORTEX `fswAlgorithms/jointControl`), one node type per law: `nmpc_node` (acados/HPIPM QP; SQP or LMPC), `ompc_node` (`ArmOMPC`) and `smc_node` (`ArmSMC`); plus `ee_target_publisher` (stand-in mission node: waypoints, circle, rectangle, teleop), `ee_teleop_node`, a momentum disturbance observer, a joint Kalman filter, and the benches. **Invariants below.** |
 | `pat_vision` | ❌ Phase 3 | Not created |
 | `pat_telemetry` | ✅ | Merges `joint_states`/`torque_command` by name and publishes each arm's EE distance from setpoint (`/chaser/telemetry/*`) for live plotting (PlotJuggler, dev image only — see `docker/Dockerfile`'s `dev` stage). Builds for `runtime` too; touches only existing sim/hardware-boundary topics, so it works unchanged against real hardware. |
+
+### `pat_arm_control` invariants
+
+Each line is something that broke, or was measured, before. The reasoning is in
+`docs/DESIGN_NOTES.md` under the section named.
+
+**Control laws**
+- SMC is **re-derived, not copied**: VORTEX's signs cannot give a stable surface
+  (derivation in `arm_smc.h`; "Control laws: the OMPC and SMC ports"). OMPC/SMC are
+  closed-form `OneStepController`s: no solver, no state between ticks, 1 allocation
+  per tick, the torque limit a clamp, not a constraint.
+- NMPC weights `Q_pos`/`Q_vel`/`R` are `[x, y, θz]` and **all three components apply**.
+- A failed or non-finite solve enters the sticky safe mode (`safe_mode.*`), never an
+  approximate command.
+
+**Constraints** ("Settled by measurement")
+- The default is a **soft joint box with hard torque rows**
+  (`qp.soft_joint_limits: true`, `soft_torque_limits: false`). The box's slack is
+  the only thing that recovers a joint parked outside its limit. Soft torque rows
+  collapse on aarch64 (21.7% availability against 96.7%). Do not change either
+  without rerunning `DISABLED_ConstraintStudy.Ladder` **on both architectures**.
+- `relax_box_to_contain_x0` applies to a hard box only. Never make the box hard
+  without it, and leave it off with a soft box, where it weakens the restoring slack.
+- The rollout's position clamp goes to the **MJCF range, not the configured
+  margin**: clamping to the margin makes the joint box vacuous.
+
+**Realtime**
+- The control path is allocation-free apart from `computeControl`'s returned vector.
+  `RealtimeProfile.ControlTickAllocationCountIsBounded` and
+  `SteadyStateTicksDoNotKeepAllocating` guard it; `DISABLED_AllocStudy.Attribution`
+  locates a regression.
+- Never convert message stamps with `rclcpp::Time`/`Duration` in the arm node. They
+  throw on negative values and kill the controller; use `toSeconds`.
+
+**Reference**
+- A trajectory window is scored per horizon node at `t_now + k·Ts`, with `t_now`
+  the joint_states **stamp**, never the ROS clock on the control thread.
+- With no window, every node gets the static setpoint, bit-identical to the
+  setpoint path (`Reference.AConstantWindowIsExactlyTheStaticSetpoint`). Keep it so.
+- Teleop windows predict the **latest** command held, never a queue of past ones.
+  `ee_teleop_node` is built only where X11 exists and is in no launch file.
+- The preview's gain and its failure past ~3–4× speed are in "Trajectory preview".
+  `contact_bench --trajectory circle|rectangle --ab-preview|--sweep-speed`
+  measures them.
+
+**Observer** ("Disturbance observer")
+- `observer: "momentum"` runs it on its own RT thread (`rt_cpus_observer`). It
+  publishes `/chaser/arm/<side>/disturbance` and defaults to `"none"`.
+- **`observer.ff_gain` ships at 0 and must stay there until velocity sensing is
+  characterised.** At σ = 0.01 rad/s the estimate noise (~0.52 N·m) dwarfs the
+  feedforward cap (0.075 N·m). The offline recovery figures were taken on exact
+  state and are upper bounds.
+- `observer.gain: 20` is settled ("What the gain costs").
+- Score the observer offline in `contact_bench`, not on the live stack, whose
+  run-to-run variance swamps the comparison.
+
+**Tuning**
+- The committed YAMLs are the "shipped" values. The thesis reports them with
+  `tools/thesis_eval/tuned.json` applied (`docs/HANDOVER.md`).
+- Changing any config file or the bench binary invalidates `run_study.py`'s
+  cache, so every study reruns.
 
 ## Sim-to-real: the constraint that governs everything
 
@@ -151,7 +244,7 @@ hardware driver, and recording the change in this file.
 
 ## Extension patterns
 
-### Adding a new controller (e.g. LQR for Phase 2)
+### Adding a new base controller (e.g. LQR)
 
 1. Create `include/pat_gnc/control/lqr_controller.hpp` — inherit `IController`
 2. Create `src/lqr_controller.cpp`
@@ -407,7 +500,7 @@ State vector: `[px, py, theta, vx, vy, omega]`
   free-floating base; thrusting to hold the chaser double-counts arm reaction)
 - Do not bump the acados pin off `v0.4.2` without checking `d_ocp_qp_dim_set_nsbx/_nsg`
   still exist — `v0.5.x`'s HPIPM dropped them
-- Do not create `pat_vision` — it is Phase 3
+- Do not create `pat_vision` unless asked — it is Phase 3 (`docs/HANDOVER.md`)
 
 ## Common failures
 
