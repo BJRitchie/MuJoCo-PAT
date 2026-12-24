@@ -4,7 +4,7 @@
  *    ./build/pat_arm_control/test_pat_arm_control \
  *        --gtest_also_run_disabled_tests --gtest_filter='DISABLED_ConstraintStudy.*'
  *
- *  Several of the README's settled decisions rest on these (the constraint
+ *  Several of docs/DESIGN_NOTES.md's settled decisions rest on these (the constraint
  *  configuration, the warm-start mode, the allocation-free control path), so
  *  re-run the relevant one before changing what it measured.
  */

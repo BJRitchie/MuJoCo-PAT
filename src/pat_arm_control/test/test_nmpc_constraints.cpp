@@ -3,7 +3,7 @@
  *  measured behaviour of hard versus soft joint and torque rows.
  *
  *  The hard/soft defaults (soft box, hard torque rows) were chosen from these
- *  and from DISABLED_ConstraintStudy.Ladder; see the README's "Constraint
+ *  and from DISABLED_ConstraintStudy.Ladder; see docs/DESIGN_NOTES.md's "Constraint
  *  configuration" before changing either.
  */
 #include <gtest/gtest.h>

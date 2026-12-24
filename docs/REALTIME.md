@@ -1,9 +1,33 @@
 # Realtime and Jetson deployment
 
-### Realtime readiness (Jetson)
+What it takes to run the arm controllers on time, measured on the dev box, a DGX
+(GB10, aarch64) and a Jetson Orin Nano. Most of this file is the engineering
+record that led to the current defaults; read the status first.
 
-`docs/realtime_deployment_research.md` holds the full research brief.
-**`tools/nmpc_timing/README.md` is how to run these measurements yourself** — a
+**Status at hand-over (Dec 2026).**
+
+- On the dev box and the DGX, every law fits the 10 ms period with at least 6×
+  headroom (tuned SQP-NMPC: 717 µs mean, 1.1 ms worst; see
+  [`tools/thesis_eval/README.md`](../tools/thesis_eval/README.md), "Timing").
+- On the **Orin Nano**, the same binary gives bit-identical control outputs to
+  the DGX (132/132 cells), and runs about 4.4× slower. With the thesis' QP setting
+  (cap 20, warm start plus a cold retry) both NMPCs **overrun** on 1.5–2.2% of
+  ticks (worst 17.6 ms). The forced worst case (every QP fails) needs 18 ms.
+- With a **cold start, no retry, and caps of 17 (SQP) / 18 (LMPC)**, the Orin
+  Nano has **no overruns** (worst 7.4 ms, forced worst case 7.8 ms), with the
+  same tracking (RMSE ×0.95–1.00). This setting is not the committed default
+  yet; see [`HANDOVER.md`](HANDOVER.md).
+- The Orin Nano image was built without `-mcpu=cortex-a78` (`build None` in
+  `data/thesis_eval/machines/compare_*.txt`), so there is probably free speed
+  left on the table.
+
+The raw comparisons are in `data/thesis_eval/machines/compare_*.txt`, the tables
+in `docs/assets/thesis/tables/tab_jetson_*.tex`, and the procedure in
+[`tools/jetson_bench/QUICKSTART.md`](../tools/jetson_bench/QUICKSTART.md).
+
+## Realtime readiness (Jetson)
+
+**[`tools/nmpc_timing/README.md`](../tools/nmpc_timing/README.md) is how to run these measurements yourself** — a
 trial runner, a log summariser, how to read the report line, and the ways a trial
 gets silently invalidated.
 
@@ -22,12 +46,13 @@ Three gates remain, and only the middle one needs hardware:
 | gate | needs | status |
 |---|---|---|
 | aarch64 builds and computes correctly | any arm64 box | **CLEARED** — 71/71 on a GB10 (Cortex-X925/A725), natively |
-| the Orin is fast enough per QP iteration | an Orin + MAXN/`jetson_clocks` | blocked on hardware; `nmpc_bench` makes it one command |
+| the Orin is fast enough per QP iteration | an Orin + MAXN/`jetson_clocks` | **measured on an Orin Nano** (status above): fits with a cold start and caps 17/18, not with the thesis' warm start and cap 20 |
 | a realtime kernel is necessary at all | evidence of preemption or wakeup latency | **no evidence yet**; revisit only if step 4 leaves a scheduling-shaped tail |
 
 Clearing the first gate was not a formality: it found a real defect. The soft/soft
 constraint configuration collapsed on aarch64 where x86-64 passed, which is what
-led to hard torque rows becoming the default (see "Constraint configuration").
+led to hard torque rows becoming the default (see "Constraint configuration" in
+[`DESIGN_NOTES.md`](DESIGN_NOTES.md#settled-by-measurement--dont-redo-these)).
 Everything else — the model fidelity tests against MuJoCo's own dynamics, the
 lock-free mailbox and ring, the allocation bounds — passed on the first try.
 
@@ -159,7 +184,7 @@ comparison on a deterministic closed loop.
     rather than flop-bound. Same conclusion the `HPIPM_TARGET` null result pointed
     at, and it caps what further size or target tuning can return.
 
-#### What a solve actually costs
+### What a solve actually costs
 
 From one 24k-tick trace, bucketed by iteration count (`hpipm_us` tracks `qpsolve`
 to within ~35 us throughout, so this is all inside `ocp_qp_solve`):
@@ -383,7 +408,7 @@ Cleared, and worth knowing about because each was invisible rather than noisy:
   Hoisted to a member: 1850 -> 1809 allocations per tick, and paired runs put the
   mean 81 us lower with `qp_iter` and tracking unchanged.
 
-### Getting this onto the Orin, in this order
+## Getting this onto the Orin, in this order
 
 Measure before changing anything. Every tail this loop has had turned out to be
 clocks or power -- the governor, a battery cap, a 15 W charger -- and none of it

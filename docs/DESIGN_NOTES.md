@@ -1,6 +1,295 @@
 # Design notes
 
-### NMPC formulation (`pat_arm_control`)
+The engineering record behind the current code and defaults: how each component
+was derived, what was measured, the limitations that are known, and the
+decisions that were settled by measurement and should not be relitigated
+without new evidence. The README says what the software does and
+[`TUTORIAL.md`](TUTORIAL.md) how to drive it; this file says *why it is the way
+it is*. Realtime and Jetson timing are in [`REALTIME.md`](REALTIME.md), and the
+thesis' controller comparison in
+[`tools/thesis_eval/README.md`](../tools/thesis_eval/README.md).
+
+Most numbers below were measured on the **shipped** YAML, before the thesis'
+`tools/thesis_eval/tuned.json` overrides existed; where they conflict, the
+thesis_eval README's "Findings" are the more recent.
+
+**Contents**
+
+- [Control laws: the OMPC and SMC ports](#control-laws-the-ompc-and-smc-ports)
+- [Trajectory preview: what it buys](#trajectory-preview-what-it-buys)
+- [Simulation: sensors and disturbances](#simulation-sensors-and-disturbances)
+- [What the test suite asserts](#what-the-test-suite-asserts)
+- [NMPC formulation: known limitations](#nmpc-formulation-known-limitations)
+- [OMPC and SMC: known limitations](#ompc-and-smc-known-limitations)
+- [Disturbance observer](#disturbance-observer)
+- [Base state estimator](#base-state-estimator-nav_node)
+- [Settled by measurement — don't redo these](#settled-by-measurement--dont-redo-these)
+
+## Control laws: the OMPC and SMC ports
+
+OMPC and SMC are ports of VORTEX's `armOMPController` and
+`armSlidingModeController`, planar: the task is `[x, y, θz]` rather than
+VORTEX's `(x, y, z)` position, and the weights and gains are `[x, y, θz]`
+triples. Both are closed-form (no solver, no horizon, nothing carried between
+ticks), cost about 10 µs a tick against the NMPC's ~800 µs, and treat the torque
+limit as a clamp, not a constraint.
+
+**Where they differ from VORTEX.**
+- *SMC signs.* VORTEX's SMC returns `-tau_joints` including the `+Cv` term and
+  writes `tau_star = -Λ·z2 + a_d - h' - ρ·sat(σ/ε)`: with `z = p_d - p` no overall
+  sign makes that a stable sliding surface. The port derives the law instead
+  (`xdd* = a_d + Λ·ė + ρ·sat(σ/ε)`, `τ = Jᵀ·L·(xdd* − J̇q̇) + Cv`, derivation in
+  `arm_smc.h`), and the closed-loop tests are the check: it converges, and the
+  same law negated diverges.
+- *SMC `ρ`.* The robustness gain uses `|v_ee|` where VORTEX's `(z2 + v_d)` is
+  `2·v_d − v_ee`; `H_g⁻¹` is exact rather than damped by `Hg_damping`; the force
+  bound `tau_bound` defaults to the largest model torque limit, not 100.
+- *OMPC defaults.* VORTEX's `Q = R = 0` make the gain matrix singular (garbage
+  torque), so the shipped defaults are the ones its scenario used (`Q = 1e5`,
+  `R = 1`, `Ts = 1`), and a weight pair that is zero on an axis is refused.
+  `H_g⁻¹Jᵀ` comes from a Cholesky solve, not a plain inverse.
+
+**Scored offline against the NMPC** with `contact_bench --law nmpc|ompc|smc
+--trajectory circle|rectangle`: one deterministic scenario, a 6 cm circle (8 s
+period) or a 12 × 10 cm rectangle, exact measurements, no observer. Mean
+tracking error in mm:
+
+| | NMPC | OMPC | SMC |
+|---|---|---|---|
+| circle, 1× | 2.02 | 1.01 | 0.84 |
+| circle, 3× | 22.5 | 14.3 | 49.3 |
+| rectangle | 3.73 | 19.8 | 3.84 |
+
+- OMPC beats the NMPC on the smooth circle (1×: 1.01 vs 2.02 mm; 3×: 14.3 vs
+  22.5 mm), but has no look-ahead, so the rectangle's corners cost it: 19.8 vs
+  3.73 mm, trailing the reference by 14.8 mm along-track.
+- SMC tracks the 1× circle best (0.84 mm) and the rectangle as well as the NMPC,
+  but it rails the 0.25 N·m limit on about 6000 joint-ticks even at 1×, and at 3×
+  it falls apart (49.3 mm, peak 150 mm). The switching gain pushes the command to
+  the limit, so the behaviour is close to bang-bang; its `ρ` and `ε` have not
+  been tuned for this arm.
+- The NMPC alone is constrained: its torque peak is 0.064 N·m on the circle and
+  it never rails.
+- These are single runs with perfect state. No noise, observer or live stack
+  was involved, so they are a first comparison, not a ranking. The full
+  comparison is in [`tools/thesis_eval/`](../tools/thesis_eval/README.md). It
+  covers both NMPC formulations, steps, speed, disturbance, model error, noise,
+  the base-state EKF, the disturbance observer, joint constraints, sensitivity
+  and timing, with every law tuned by one rule.
+
+Live, each law ran against the simulation with the circle publisher for 20 to 40
+seconds with no safe-mode entries, and `run_trial.sh -l ompc|smc|nmpc` times any of
+them. Timed for 300 s each on mains with the `performance` governor (circle,
+headless, 100 Hz, ~29,600 ticks per arm), no law overran the 10 ms period or
+skipped one: the NMPC's tick averaged 825 to 835 µs (worst 5.4 ms, about 7 QP
+iterations), OMPC's 9 to 11 µs (worst 0.14 ms) and SMC's 10 to 12 µs (worst
+0.8 ms).
+
+## Trajectory preview: what it buys
+
+The NMPC scores each horizon node against the reference at that node's own
+time (`reference_preview: true`, the default). How the window is sent is in
+[`TUTORIAL.md`](TUTORIAL.md#5-follow-a-trajectory).
+
+**What the preview buys**, measured deterministically by `contact_bench`
+(`--trajectory circle|rectangle --ab-preview`). The same run fed three ways:
+with preview; the window without preview; and today's interface, the current
+reference position streamed as a plain `ee_setpoint`:
+
+| tracking error rms | preview | no preview | streamed setpoint |
+|---|---|---|---|
+| circle (6 cm radius, 8 s lap) | **2.5 mm** | 39.6 mm | 34.7 mm |
+| rectangle (12 × 10 cm, 5.5 cm/s) | **4.5 mm** | 42.8 mm | 38.1 mm |
+
+Both baselines mostly *lag* — the EE trails the reference by 32–37 mm —
+because this NMPC is tuned for point-to-point moves (terminal cost ×100, a hard
+zero-velocity terminal condition) and so follows a moving point like a heavily
+damped system. Knowing the future removes the lag. On the rectangle the
+difference is visible in *where* the error sits: with preview the EE is inside
+the rectangle on 98% of the ticks near a corner — it turns early and cuts each
+corner (8.8 mm deep) — where the baselines arrive late and are inside only
+about half the time.
+
+**Where it stops working.** Sped up (`--sweep-speed`), the preview keeps a
+3–14× advantage up to about 3× the default speed. From about 4× the arm runs
+out of torque and solves begin to fail — the warm solve and the cold retry
+both hitting the 60-iteration cap, the documented infeasibility
+signature — and at 6× the preview is the *worst* of the three (183 mm on the
+circle, against 69 mm for the streamed setpoint), with tens of Tier 1 entries
+and over a hundred safe-mode ticks. The likely mechanism, not yet confirmed:
+the torque rows are hard, and chasing a target that fast drives the predicted
+joint velocities up until the velocity-dependent torques alone exceed the
+0.25 N·m limit at later horizon nodes, leaving no feasible command — and the
+preview, chasing hardest, gets there first. So the reference being only in the
+cost keeps the *reference* from causing infeasibility, but not the states it
+drives the rollout into. At the default speed the rectangle's corners are
+infeasible only geometrically (peak 0.076 of 0.25 N·m); the regime where the
+solver trades accuracy for its torque limits and still wins clearly is about
+3× (`speed: 0.165`).
+
+**It costs less compute than the waypoint loop, not more.** 120 s each,
+`run_trial.sh -g -a visualise:=false -a target_pattern:=...`:
+
+| | tick mean | max | p95 | over deadline | QP iters mean / max |
+|---|---|---|---|---|---|
+| waypoints | 809 µs | 7.84 ms | 1.96 ms | 0.00% | 7.47 / 53 |
+| circle | 781 µs | 2.27 ms | 1.69 ms | 0.00% | 6.95 / 8 |
+| rectangle | 809 µs | 2.26 ms | 2.02 ms | 0.00% | 7.11 / 14 |
+
+The waypoint loop's expensive ticks are its setpoint *jumps*, each of which
+invalidates the warm start; a trajectory the controller can see coming keeps
+the last solution a good guess, even through the rectangle's corners.
+
+A window that runs out is held at its last point until a newer `ee_setpoint`
+arrives, and the arm node's report counts reference samples that fell outside
+the window — a planner that cannot keep up shows there. Each window starts
+`window_lookback_s` (0.1 s) in the past, since the controller evaluates it at
+its state's stamp, which is always older than the planner's clock.
+
+**Teleop costs the same.** Driven from a script in place of the keyboard, headless: both arms move
+together in the commanded directions, settle within a millimetre of the
+target, stop at the speed and yaw limits and at the walls, return home on
+request, and the tick costs the same as following the shapes (838 µs mean,
+3.6 ms max, at most 18 QP iterations, no safe-mode entries). The one gap: the
+box is the same for both arms, and the corner nearest the bus (small x, y
+toward the other arm) is outside the arm's reach — driven there, the right arm
+stopped about 2 cm short and held, with no solver trouble.
+
+## Simulation: sensors and disturbances
+
+How `pat_simulation` corrupts what it publishes and disturbs the plant. The
+short version, with the YAML to switch each on, is in
+[`TUTORIAL.md`](TUTORIAL.md#9-make-the-simulation-harder).
+
+The algorithm packages see MuJoCo's exact state by default. That is the right
+default — every figure in "Settled by measurement" and "Realtime readiness" was
+taken against exact measurements, so none of them apply to a run with any of
+this switched on — but it is not what a spacecraft has, and nothing can be
+validated as an estimator against perfect inputs.
+
+`air_bearing_table.xacro` declares a flight-representative suite on the existing
+`chaser_imu` site: `accelerometer`, `gyro`, `framequat` (the star tracker's
+analogue) and `framepos` (the relative-navigation stand-in; not a flight sensor).
+`pat_simulation`'s `SensorModel` then corrupts each published channel by as much
+as `simulation.yaml` asks for. MuJoCo cannot do this itself — `mjModel.sensor_noise`
+exists in 3.7 but there is no `mjENBL_SENSORNOISE` to switch it on.
+
+Each of the 27 channels takes eight fields, applied in this order: `scale_error`,
+`bias`, `bias_walk_std` (per √s), `noise_std`, `quantisation`, `rate_hz` (the
+sensor's own update rate), `dropout_prob`, `delay_s`. All default to zero, which
+is an exact pass-through — bit-for-bit, asserted by
+`SensorModelPerfect.ZeroConfigIsBitForBitIdentity`, which also checks that a
+perfect channel never draws from the RNG.
+
+```yaml
+sensor_seed: 20251014
+sensors:
+  star_yaw: {noise_std: 0.0017, rate_hz: 5.0, delay_s: 0.02}
+```
+
+Each channel derives its stream from the seed **and its own name**, so switching
+one channel's noise on leaves every other channel's realised sequence untouched.
+That is what makes an A/B run between two configs mean anything, and it is why
+the seed is a name hash rather than a registration index. The node logs one line
+at startup: `baseline` when only the pre-existing gyro noise is present, and a
+WARN naming every imperfect channel otherwise.
+
+One channel ships non-zero: `imu_gyro_z.noise_std: 0.005`, because `/chaser/imu`
+has always carried that much noise and `pat_gnc`'s navigator consumes it. This
+was the `imu_noise_std` parameter, now folded into the channel it always meant.
+
+The accelerometer carries MuJoCo's real proper acceleration. With gravity
+disabled there is no 1 g term to remove, which is also true of a real IMU in
+free fall. `pat_gnc`'s IMU-driven navigator integrates it.
+
+**Time-based settings are in seconds, whatever the publish rate.** `delay_s`,
+`rate_hz` and `bias_walk_std` are counted in calls of the channel, so each
+channel is built with the period it is actually advanced at: the IMU's for the
+`imu_*` channels, the publish period for the rest
+(`SensorModelPeriod.TimeSettingsMeanSecondsWhateverTheCallRate`). `/chaser/imu`
+publishes from the physics loop at `imu_rate_hz` (default `pub_rate_hz`, up to
+the 500 Hz physics rate), so the IMU can run fast while odometry and joint
+states stay at the rate the arm NMPC is matched to.
+
+**A flight profile** ships as an overlay: `config/sensors_flight.yaml`, loaded
+on top of `simulation.yaml` with `sensor_profile:=`. A 500 Hz IMU with biases
+and bias walk, a 5 Hz star tracker 100 ms late, a 2 Hz relative-nav fix 200 ms
+late, and ground truth switched on. It has no position dropout, deliberately:
+the sensor model drops `nav_x` and `nav_y` independently, which would produce
+fixes with one fresh coordinate and one stale one — something a real sensor,
+which loses the whole fix, never emits.
+
+### Disturbances
+
+Four mechanisms, all off by default:
+
+| mechanism | how | known/stored exactly? |
+|---|---|---|
+| table drag | `chaser_damping` / `_frictionloss` in `simulation.yaml` | yes, but not per-tick |
+| model error | `mass_scale_bodies` / `_factors` — scales scene mass **and** inertia | yes |
+| external wrench | `disturbance.<body>.*` → `xfrc_applied` | **yes, per tick** |
+| contact | drive an arm into the target | no — read it back instead |
+
+The external wrench is the instrument for scoring an observer, because it is the
+only disturbance whose value is known per tick: `step`, `sinusoid` (phase starts
+at zero, so switching on is not secretly a step) or `random_walk` (per axis, so
+an axis left at zero stays exactly zero).
+
+```yaml
+disturbance:
+  chaser: {type: "step", fx: 0.5, start_s: 2.0, duration_s: 5.0}
+```
+
+Mass scaling applies to the **scene only** — `pat_arm_control`'s own MJCF is
+untouched — so the controller's model becomes genuinely wrong rather than merely
+coarse, which is the realistic ISAM case. Mass and inertia scale together, as a
+density change.
+
+Contact force cannot be commanded, so it is read back instead:
+`publish_ground_truth: true` publishes `/sim_only/ground_truth` with MuJoCo's
+exact `qfrc_constraint` (nv entries) plus the wrench actually applied. The
+`/sim_only/` prefix is a contract, not decoration — no hardware driver can ever
+publish it, so nothing that has to run on the Jetson may subscribe to it.
+
+Two facts worth knowing before measuring against any of this, both pinned by
+tests:
+
+- `mj_step` evaluates the dynamics *before* integrating, and under this model's
+  RK4 integrator the last internal evaluation is an intermediate stage — so
+  sensor data read straight after a step matches no particular instant and
+  disagrees with the yaw joint's own velocity by about 6%. `publish()` calls
+  `refreshSensors()` (one `mj_forward`) so the IMU and the odometry describe the
+  same instant; otherwise an estimator reads the mismatch as a real disturbance.
+  That extra forward call does **not** perturb the trajectory, contact included,
+  despite rewriting `qacc_warmstart`
+  (`SceneSensors.RefreshingSensorsDoesNotPerturbTheTrajectory`).
+- The MJCF's own all-zero arm pose **self-collides** at the real arm mount, so a
+  sim left at the model default starts with contact forces already acting —
+  about 0.05 m/s² on the accelerometer. `initial_arm_qpos` exists for this
+  reason, and any test needing an undisturbed chaser has to set it.
+
+## What the test suite asserts
+
+`pat_arm_control`'s suite is the one worth knowing about, since it asserts things
+that are otherwise invisible until the arm misbehaves. It links the algorithm lib
+only (no ROS, no launch) and checks the prediction model against MuJoCo's own
+forward dynamics at a known state: that the generalised inertia reduction is
+symmetric positive-definite and its damped inverse is not over-damped, that the
+rollout integrator advances position by `Ts·v + Ts²/2·a`, that both the task-space
+and joint rows of the augmented `A`/`B` reproduce the plant's one-step response
+and respond to control, that every model joint gets its MJCF range, that the
+derived trust region matches the reachable wrench, that the QP's hard bounds hold
+exactly while its stages stay dynamically consistent, and that the soft
+constraints are idle inside the limits but absorb a violation outside them.
+
+It also covers safe mode (the damping command is dissipative, finite even when the
+measured velocity is not, within the torque limits, stable at the control rate, and
+sticky until the solver recovers) and the soft/hard constraint switch (the soft-row
+layout matches what the solver was built with for every flag combination, a hard box
+with an out-of-box `x0` fails while a soft one tolerates it, and the relax-to-contain
+guard makes it solvable again without moving the pin).
+
+## NMPC formulation: known limitations
 
 - **The arm's real torque limit is unsettled, and the two models disagree.**
   `arm_common.yaml`'s `model_tau_max` is 0.25 N·m per joint; `air_bearing_table.xacro`'s
@@ -52,7 +341,7 @@
   for positions: the clamp sits at 2× the limit, so the velocity box can only be
   masked once the rollout exceeds twice its bound.
 
-### OMPC and SMC (`pat_arm_control`)
+## OMPC and SMC: known limitations
 
 - **The SMC's switching gain is untuned.** It rails the 0.25 N·m limit on about
   6000 joint-ticks at 1× on the circle and tracks 49 mm at 3×, where the NMPC and
@@ -75,14 +364,16 @@
 - **The comparison is offline, exact-state and single-run.** Noise, the observer,
   flight sensing and the live stack are not part of the numbers above.
 
-### Disturbance observer (`pat_arm_control`)
+## Disturbance observer
 
 A generalised-momentum observer (De Luca & Mattone) estimating the generalised
 force the model does not account for: unmodelled link inertia, air-bearing drag,
-contact reaction. **The library and its tests exist; it is not yet wired into the
-node or the control law**, so `observer` is not a parameter yet. The derivation
-is in `observers/momentum_observer.h`; what matters here is why this one and what
-it measures.
+contact reaction. It runs on its own realtime thread in the arm node when
+`observer: "momentum"` is set (default `"none"`), publishes
+`/chaser/arm/<side>/disturbance`, and can feed the command through
+`observer.ff_gain`, which ships at 0 (see "Running it" and "Feeding it into the
+command" below). The derivation is in `observers/momentum_observer.h`; what
+matters here is why this one and what it measures.
 
 It never differentiates a measured velocity — the derivative of momentum is
 removed by integrating instead. That is the reason to prefer it over a linear
@@ -120,7 +411,7 @@ rather than reporting the vehicle's own momentum as a disturbance; and `τ` must
 the **applied** torque, not the planned one, since the controller clamps per joint
 before publishing and the clamped difference otherwise looks like a disturbance.
 
-#### Scored against contact, deterministically
+### Scored against contact, deterministically
 
 `contact_bench` drives one arm into the target and compares the estimate against
 MuJoCo's own `qfrc_constraint` on the tick it was computed. One process, no ROS,
@@ -168,7 +459,7 @@ Four things this establishes:
 - **Correlation peaks near gain 80 and then falls.** Past there the estimate
   overshoots rather than tracking better.
 
-#### Scored against drag
+### Scored against drag
 
 The other half of what the observer is for, and the one the plan calls the
 headline validation. Air-bearing table drag is modelled as joint damping, so the
@@ -203,7 +494,7 @@ so a pinned base has none to measure. A deterministic short run at moderate
 damping is both — the base moves enough to produce drag without drifting far
 enough to make the setpoint unreachable.
 
-#### Scored against model error, and whether the feedforward helps
+### Scored against model error, and whether the feedforward helps
 
 The realistic ISAM case: the arm carries a payload, or its as-built links differ
 from the CAD the controller was given, so the controller computes the wrong
@@ -298,7 +589,7 @@ the same vector, and large enough to dominate the smooth mismatch torque. At
 0.25 m amplitude it produced a 0.447 N·m spike against a 0.095 N·m median. The
 report counts those ticks and says so.
 
-#### What the gain costs, and why the default is right
+### What the gain costs, and why the default is right
 
 The contact sweep above only says what a gain *buys*, because `contact_bench`
 reads the plant exactly. What it costs is measured separately, in
@@ -358,7 +649,7 @@ Two scenario facts worth knowing before changing it:
   short of the target's face at 0.18. Contact needs a setpoint driven past the
   face, which is what `--setpoint` defaults to.
 
-#### The same measurement against the live stack, and why it was abandoned
+### The same measurement against the live stack, and why it was abandoned
 
 With the base pinned, the target at `initial_target_qpos: [-0.0175, -0.42, 0.0]`
 and a **sustained setpoint 8 cm past the target's face** (x = 0.26, y = −0.42 —
@@ -400,7 +691,7 @@ what destabilised it was base drift making the world-frame setpoint unreachable.
 The value here is model error and contact *detection*, not impulse rejection —
 no observer compensates an impulse.
 
-#### Running it
+### Running it
 
 `observer: "momentum"` in `arm_common.yaml` starts it on its own thread, at
 `observer.hz`, pinned by `rt_cpus_observer`. It publishes
@@ -436,7 +727,7 @@ differences consecutive mass matrices, so stepping faster than the data changes
 makes `Ṁ` zero on the steps in between and the `Cᵀq̇` term wrong — more steps,
 worse estimate.
 
-#### Feeding it into the command
+### Feeding it into the command
 
 `observer.ff_gain` is how much of the estimate the controller actually cancels,
 and it is **0 by default even with `observer: "momentum"`** — the observer runs,
@@ -475,7 +766,7 @@ disturbance rather than only the command correcting for it, is deliberately not
 done. It is more faithful and materially riskier, and it is a separate decision
 once the command feedforward above has been measured.
 
-#### Measured against an injected wrench
+### Measured against an injected wrench
 
 `pat_simulation`'s `disturbance.chaser` applies a known world-frame force, so
 the estimate can be scored rather than eyeballed. A 1.0 N step on the free base,
@@ -497,7 +788,7 @@ base is already the documented confound for every free-base run past ~15 s.
 The other five rows stayed near zero throughout, so it attributed the force to
 the right DOF.
 
-### Base state estimator (`pat_gnc` `nav_node`)
+## Base state estimator (`nav_node`)
 
 Flight has no mocap. The chaser has an IMU, a star tracker for attitude, and a
 relative-navigation sensor for position — the last two slow and late. `nav_node`
@@ -526,7 +817,7 @@ shared in `pat_rt`. At startup it times a worst-case replay on the machine it
 is on and refuses to start if one odometry message's worth cannot fit half a
 wake: on the dev box, 232 µs for 256 steps against a 1 ms budget at 500 Hz.
 
-#### Scored against MuJoCo, deterministically
+### Scored against MuJoCo, deterministically
 
 `nav_bench` (in `pat_simulation`) runs the scene as the plant, corrupts its
 sensors through the simulator's own `SensorModel`, feeds `nav_node`'s own
@@ -610,7 +901,7 @@ position fix and 5 Hz star tracker ride on 100 Hz odometry, so each reading
 arrives many times; `imu_ekf.skip_repeated` (on by default) fuses it once.
 Fusing every copy as new would make the filter wildly overconfident.
 
-#### What it costs the arms, live
+### What it costs the arms, live
 
 `tools/nav_score/score_tracking.py` recovers the arms' TRUE end-effector
 position from the simulator's ground truth. The arms' own `ee_pose` is in the
@@ -641,7 +932,7 @@ the estimator, flight profile and the arms on the estimate:
 physics step for the 500 Hz IMU, and `/clock` at 500 Hz into every node.
 `nav_node` itself averaged 11 µs a wake, 206 µs worst, no overruns.
 
-### Settled by measurement — don't redo these
+## Settled by measurement — don't redo these
 
 - **Hard `lb == ub` bounds are deliberately NOT declared as equalities.** The
   stage-0 state pin and the terminal velocity constraint reach HPIPM as coincident

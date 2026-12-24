@@ -14,8 +14,8 @@ Both read the same instrumentation, so the numbers mean the same thing.
 **Where the output goes.** `data/nmpc_timing/` is a scratch directory for runs you
 want to keep around; its `.csv` and `.log` contents are gitignored, because a
 309 s two-arm trace is ~6 MB that the next run rewrites wholesale. Use `/tmp` for
-throwaway runs. Numbers worth keeping belong in the root README's realtime
-section, quoted with the machine state that produced them — a trace file on its
+throwaway runs. Numbers worth keeping belong in `docs/REALTIME.md`,
+quoted with the machine state that produced them — a trace file on its
 own cannot tell you whether it came from a pinned governor, a weak charger or a
 battery.
 

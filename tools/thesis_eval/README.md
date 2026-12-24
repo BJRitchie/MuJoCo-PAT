@@ -363,7 +363,7 @@ costs SQP 9.5 against 48-59 for the others; a 2x link mass, 7.8 against 32-48.
 
 **Flight sensing.** The relative-nav fix is an AVGS-type cooperative video
 guidance sensor (5 Hz, 0.15 s late, 4 mm along the line of sight and 0.2 mm
-across it at the scene's 0.9 m; see the main README's estimator section). With
+across it at the scene's 0.9 m; see the estimator section of `docs/DESIGN_NOTES.md`). With
 the full estimation (EKF + joint Kalman filters) the base position the arm is
 handed is 2.4 mm rms, and the controllers keep their order:
 
@@ -402,7 +402,7 @@ to 0.32; the others 39-44 to 0.3-0.5). On flight sensing it removes nearly all
 of it (EKF + joint KF: the others 38-44 to 3.3-3.4, SQP 9.5 to 2.5), against
 9.4-11.4 for the others on raw sensors, where the feedforward is capped on twice
 as many ticks. These runs are offline; the live, velocity-sensing caveat on
-`ff_gain` (CLAUDE.md, main README) is unchanged by them.
+`ff_gain` (CLAUDE.md, `docs/DESIGN_NOTES.md`) is unchanged by them.
 
 **Constraints.** Only the NMPC enforces the joint box. When joint3 starts 0.088
 rad outside it, SQP brings it inside without entering safe mode (RMSE 15.3 while
