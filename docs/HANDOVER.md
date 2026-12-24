@@ -129,6 +129,10 @@ They read only committed CSVs.
 
 ## Licence
 
-The repository has no licence file yet, so by default others have no right to
-reuse it. Agree one with the supervisor and the university (USYD) before it is
-shared beyond the group.
+Apache-2.0 ([`LICENSE`](../LICENSE)), for every `pat_*` package and the tools.
+[`NOTICE`](../NOTICE) lists what keeps its own terms:
+
+- the AgileX Piper arm meshes (from AgileX's public repository);
+- the PAT digital twin viewer in `src/PAT_digital_twin-main/` (MIT).
+
+Keep `NOTICE` up to date when adding third-party material.

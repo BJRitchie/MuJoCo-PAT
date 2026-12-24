@@ -229,4 +229,7 @@ docs/           tutorial, design notes, realtime, hand-over; assets/thesis/ = fi
 setup.sh        environment for a native build
 ```
 
-There is no licence file yet; see [`docs/HANDOVER.md`](docs/HANDOVER.md#licence).
+## Licence
+
+[Apache-2.0](LICENSE). The AgileX Piper arm meshes and the PAT digital twin
+viewer keep their own terms; see [`NOTICE`](NOTICE).
