@@ -6,7 +6,7 @@
   <version>0.1.0</version>
   <description>Live telemetry aggregation for MuJoCo-PAT: merges joint state/torque by name and publishes EE setpoint-tracking distance, for PlotJuggler (or any other subscriber) to plot</description>
   <maintainer email="ben.ritchie2374@gmail.com">Ben Ritchie</maintainer>
-  <license>MIT</license>
+  <license>Apache-2.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>rclcpp</depend>
   <depend>sensor_msgs</depend>

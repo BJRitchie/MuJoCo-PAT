@@ -1,0 +1,44 @@
+\begin{tabular}{@{}p{4.3cm}p{7.2cm}r@{}}
+\toprule
+setting & what it does & value \\
+\midrule
+\multicolumn{3}{@{}l}{\textbf{Shared by every controller}} \\
+\texttt{control\_hz} & control rate & 100\,Hz \\
+\texttt{model\_tau\_max} & torque limit of every arm joint & 0.25\,N\,m (each) \\
+\texttt{limits.\allowbreak q\_min} & lower joint limits (joints 2, 3, 5), 0.05\,rad inside the MJCF & [0.05, -2.917, -1.17]\,rad \\
+\texttt{limits.\allowbreak q\_max} & upper joint limits & [3.09, -0.05, 1.17]\,rad \\
+\texttt{limits.\allowbreak qd\_max} & joint speed limits & [2, 2, 1.5]\,rad/s \\
+\texttt{safe\_mode.\allowbreak damping\_frac} & safe mode commands joint damping $-k_d\dot q$, $k_d$ = this $\times\,\tau_{\max}/\dot q_{\max}$ & 1 \\
+\texttt{safe\_mode.\allowbreak recovery\_ticks} & good ticks needed to leave safe mode & 10 \\
+\texttt{safe\_mode.\allowbreak tier3\_latch\_after\_ticks} & ticks of unbroken safe mode after which it latches, with no automatic recovery & 500 \\
+\texttt{observer} & disturbance observer (studied separately) & \texttt{none} \\
+\texttt{observer.\allowbreak ff\_gain} & observer feedforward into the command & 0 \\
+\addlinespace
+\multicolumn{3}{@{}l}{\textbf{NMPC, both formulations (not tuned)}} \\
+\texttt{nmpc.\allowbreak sqp\_iters} & SQP iterations per tick (SQP-NMPC) & 1 \\
+\texttt{nmpc.\allowbreak reference\_preview} & score each horizon node against the reference at its own time, so the trajectory is seen coming & \texttt{true} \\
+\texttt{nmpc.\allowbreak terminal\_velocity\_constraint} & hard constraint: zero EE velocity error at the horizon's end & \texttt{true} \\
+\texttt{nmpc.\allowbreak du\_max\_frac} & SQP trust region, as a fraction of the reachable wrench & 1 \\
+\texttt{nmpc.\allowbreak rollout\_v\_clamp\_mult} & rollout joint-speed clamp, in multiples of \texttt{qd\_max} & 2 \\
+\texttt{safe\_mode.\allowbreak tier1\_max\_replay\_ticks} & ticks a failed solve may replay the last plan before safe mode & 5 \\
+\texttt{qp.\allowbreak tol} & QP (HPIPM) convergence tolerance & $1\times10^{-5}$ \\
+\texttt{qp.\allowbreak warm\_start} & 0 cold, 1 primal, 2 primal and dual; a failed warm solve retries cold & 1 \\
+\texttt{qp.\allowbreak reg\_prim} & primal regularisation & $1\times10^{-6}$ \\
+\texttt{qp.\allowbreak soft\_joint\_limits} & joint box as a soft constraint & \texttt{true} \\
+\texttt{qp.\allowbreak soft\_torque\_limits} & torque rows as a soft constraint & \texttt{false} \\
+\texttt{qp.\allowbreak joint\_slack\_linear} & linear penalty on joint-box slack & 1000 \\
+\texttt{qp.\allowbreak joint\_slack\_quadratic} & quadratic penalty on joint-box slack & 10000 \\
+\texttt{qp.\allowbreak relax\_box\_to\_contain\_x0} & widen a hard box to the current state (hard box only) & \texttt{false} \\
+\addlinespace
+\multicolumn{3}{@{}l}{\textbf{OMPC (not tuned)}} \\
+\texttt{ompc.\allowbreak R} & weight on the task-space force; only Q/R matters & 1 (each) \\
+\texttt{ompc.\allowbreak damping} & added to $J H_g^{-1} J^\top$ near a singularity & 0.0001 \\
+\addlinespace
+\multicolumn{3}{@{}l}{\textbf{SMC (not tuned)}} \\
+\texttt{smc.\allowbreak pi\_bound} & bound on the model-error ratio in $\rho$ & 0.3 \\
+\texttt{smc.\allowbreak b2} & second gain of $\rho$'s robustness term & 1.3 \\
+\texttt{smc.\allowbreak lambda\_damping} & damping of the task-space inertia inverse & 0.02 \\
+\midrule
+\multicolumn{3}{@{}p{\linewidth}@{}}{\footnotesize The tuned settings are in the tuned-settings table. Files: \texttt{pat\_arm\_control/config/arm\_common.yaml}, \texttt{nmpc.yaml}, \texttt{ompc.yaml}, \texttt{smc.yaml}; the right arm's limits equal the left's.} \\
+\bottomrule
+\end{tabular}

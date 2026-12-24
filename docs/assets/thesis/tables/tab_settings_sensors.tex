@@ -1,0 +1,16 @@
+\begin{tabular}{@{}p{4.6cm}lrrrrr@{}}
+\toprule
+channel & unit & noise $\sigma$ & bias & bias walk $\sigma$ & rate [Hz] & delay [s] \\
+\midrule
+accelerometer $x$ \newline \texttt{imu\_accel\_x} & m/s$^2$ & 0.025 & 0.015 & 0.00012 & 500 & 0 \\
+accelerometer $y$ \newline \texttt{imu\_accel\_y} & m/s$^2$ & 0.025 & -0.01 & 0.00012 & 500 & 0 \\
+gyro yaw rate \newline \texttt{imu\_gyro\_z} & rad/s & 0.001 & $5\times10^{-5}$ & $6\times10^{-6}$ & 500 & 0 \\
+relative position, along the line of sight \newline \texttt{nav\_x} & m & 0.004 & 0.001 & 0 & 5 & 0.15 \\
+relative position, across it \newline \texttt{nav\_y} & m & 0.0002 & 0 & 0 & 5 & 0.15 \\
+star-tracker yaw \newline \texttt{star\_yaw} & rad & 0.0001 & 0 & 0 & 5 & 0.1 \\
+joint encoder angle (every joint) \newline \texttt{joint\_pos} & rad & 0.0005 & 0 & 0 & 100 & 0 \\
+joint encoder velocity (every joint) \newline \texttt{joint\_vel} & rad/s & 0.01 & 0 & 0 & 100 & 0 \\
+\midrule
+\multicolumn{7}{@{}p{\linewidth}@{}}{\footnotesize Every other channel error (scale error, quantisation, dropout) is zero. Noise $\sigma$ is per sample at the channel's rate; the bias walk is a density, unit/$\sqrt{\mathrm{s}}$. The encoders are read once per control tick. The noise study scales noise, bias and bias walk together. File: \texttt{pat\_simulation/config/sensors\_flight.yaml} and \texttt{sensors\_flight\_encoders.yaml}.} \\
+\bottomrule
+\end{tabular}

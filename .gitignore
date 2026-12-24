@@ -35,3 +35,10 @@ tools/pinn_datagen/.trial_*.npz
 # Miscellaneous 
 docs/realtime_deployment_research.md 
 MUJOCO_LOG.TXT
+tools/jetson_bench/REVISION
+
+# Local-only: Python venvs, scratch drafts, and raw result archives (the raw
+# per-tick records stay off git; see data/thesis_eval/.gitignore).
+.venv/
+/temp/
+*.tar.gz

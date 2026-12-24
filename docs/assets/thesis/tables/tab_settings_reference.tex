@@ -1,0 +1,27 @@
+\begin{tabular}{@{}p{4.3cm}p{7.2cm}r@{}}
+\toprule
+setting & what it does & value \\
+\midrule
+\multicolumn{3}{@{}l}{\textbf{Circle}} \\
+\texttt{circle.\allowbreak center\_dx} & centre, ahead of the arm's start EE position & 0.17\,m \\
+\texttt{circle.\allowbreak radius} & radius & 0.06\,m \\
+\texttt{circle.\allowbreak period} & lap time at 1$\times$ speed (the speed study divides it) & 8\,s \\
+\texttt{circle.\allowbreak ramp\_s} & speed ramp from rest & 2\,s \\
+\texttt{circle.\allowbreak ccw} & direction: counter-clockwise & \texttt{true} \\
+\addlinespace
+\multicolumn{3}{@{}l}{\textbf{Rectangle}} \\
+\texttt{rectangle.\allowbreak center\_dx} & centre, ahead of the arm's start EE position & 0.17\,m \\
+\texttt{rectangle.\allowbreak width} & size along $x$ & 0.12\,m \\
+\texttt{rectangle.\allowbreak height} & size along $y$ & 0.1\,m \\
+\texttt{rectangle.\allowbreak speed} & edge speed at 1$\times$ (the speed study multiplies it) & 0.055\,m/s \\
+\addlinespace
+\multicolumn{3}{@{}l}{\textbf{Trajectory windows}} \\
+\texttt{approach\_s} & move from the start pose onto the shape & 3\,s \\
+\texttt{trajectory\_hz} & rate a new window is published & 20\,Hz \\
+\texttt{window\_s} & length of each window & 2\,s \\
+\texttt{sample\_dt} & spacing of the samples in a window & 0.01\,s \\
+\texttt{window\_lookback\_s} & how far each window starts before now & 0.1\,s \\
+\midrule
+\multicolumn{3}{@{}p{\linewidth}@{}}{\footnotesize A run is the approach, two laps and 1\,s; scoring starts at 5\,s. File: \texttt{pat\_arm\_control/config/ee\_targets.yaml}.} \\
+\bottomrule
+\end{tabular}

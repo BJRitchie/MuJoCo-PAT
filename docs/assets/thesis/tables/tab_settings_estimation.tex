@@ -1,0 +1,38 @@
+\begin{tabular}{@{}p{4.3cm}p{7.2cm}r@{}}
+\toprule
+setting & what it does & value \\
+\midrule
+\multicolumn{3}{@{}l}{\textbf{Base estimator: IMU error-state EKF (\texttt{pat\_gnc})}} \\
+\texttt{navigator} & the estimator the flight-sensing runs use & \texttt{imu\_ekf} \\
+\texttt{nav\_hz} & filter rate: one IMU propagation per sample & 500\,Hz \\
+\texttt{publish\_hz} & rate the estimate is published to the arm controllers & 100\,Hz \\
+\texttt{imu\_ekf.\allowbreak gyro\_noise\_std} & gyro noise the filter assumes & 0.001\,rad/s \\
+\texttt{imu\_ekf.\allowbreak accel\_noise\_std} & accelerometer noise it assumes & 0.025\,m/s$^2$ \\
+\texttt{imu\_ekf.\allowbreak gyro\_bias\_walk} & gyro bias random-walk density (the bias is a state) [rad/s/$\sqrt{\mathrm{s}}$] & $6\times10^{-6}$ \\
+\texttt{imu\_ekf.\allowbreak accel\_bias\_walk} & accelerometer bias random-walk density [m/s$^2$/$\sqrt{\mathrm{s}}$] & 0.00012 \\
+\texttt{imu\_ekf.\allowbreak yaw\_meas\_std} & star-tracker noise it assumes & 0.0001\,rad \\
+\texttt{imu\_ekf.\allowbreak pos\_meas\_std} & relative-position noise it assumes, both axes (the larger, along-sight figure) & 0.004\,m \\
+\texttt{imu\_ekf.\allowbreak use\_position} & fuse the relative-position fixes & \texttt{true} \\
+\texttt{imu\_ekf.\allowbreak use\_twist} & fuse a velocity measurement (none in flight) & \texttt{false} \\
+\texttt{imu\_ekf.\allowbreak latency\_pos} & age of a position fix, placed by state-history replay & 0.15\,s \\
+\texttt{imu\_ekf.\allowbreak latency\_yaw} & age of a star-tracker reading & 0.1\,s \\
+\texttt{imu\_ekf.\allowbreak history\_len} & IMU samples kept for the replay & 256 \\
+\texttt{imu\_ekf.\allowbreak gate\_pos} & $\chi^2$ gate on a position fix (2 dof, 0.1\,\%) & 13.82 \\
+\texttt{imu\_ekf.\allowbreak gate\_yaw} & $\chi^2$ gate on a yaw reading (1 dof, 0.1\,\%) & 10.83 \\
+\texttt{imu\_ekf.\allowbreak init\_pos\_std} & initial position uncertainty & 0.02\,m \\
+\texttt{imu\_ekf.\allowbreak init\_yaw\_std} & initial yaw uncertainty & 0.01\,rad \\
+\texttt{imu\_ekf.\allowbreak init\_vel\_std} & initial velocity uncertainty & 0.05\,m/s \\
+\texttt{imu\_ekf.\allowbreak init\_gyro\_bias\_std} & initial gyro-bias uncertainty & 0.0001\,rad/s \\
+\texttt{imu\_ekf.\allowbreak init\_accel\_bias\_std} & initial accelerometer-bias uncertainty & 0.03\,m/s$^2$ \\
+\texttt{imu\_ekf.\allowbreak max\_imu\_gap} & a longer IMU gap restarts the propagation & 0.1\,s \\
+\addlinespace
+\multicolumn{3}{@{}l}{\textbf{Joint encoder Kalman filter (\texttt{pat\_arm\_control})}} \\
+\texttt{joint\_filter} & off by default; \texttt{kalman} in the EKF + joint KF runs & \texttt{none} \\
+\texttt{joint\_kf.\allowbreak accel\_psd} & process noise: white joint acceleration [rad$^2$/s$^3$] & 0.003 \\
+\texttt{joint\_kf.\allowbreak pos\_meas\_std} & encoder angle noise it assumes (the bench tells it the true value) & 0.0005\,rad \\
+\texttt{joint\_kf.\allowbreak vel\_meas\_std} & encoder velocity noise it assumes & 0.01\,rad/s \\
+\texttt{joint\_kf.\allowbreak init\_vel\_std} & initial velocity uncertainty & 0.1\,rad/s \\
+\midrule
+\multicolumn{3}{@{}p{\linewidth}@{}}{\footnotesize Warm-up before each arm task: 60\,s on the bench, 15\,s live. Files: \texttt{pat\_gnc/config/nav\_flight.yaml}, \texttt{pat\_arm\_control/config/arm\_common.yaml}.} \\
+\bottomrule
+\end{tabular}

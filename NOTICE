@@ -1,0 +1,29 @@
+MuJoCo-PAT
+Copyright 2026 The MuJoCo-PAT Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE),
+except for the third-party material listed below, which keeps its own licence.
+
+The arm control laws in src/pat_arm_control (ArmNMPC, ArmOMPC, ArmSMC,
+FloatingBaseDynamics) are ports of the author's own VORTEX
+fswAlgorithms/jointControl code and are covered by this licence.
+
+Third-party material
+--------------------
+
+AgileX Piper arm meshes
+  src/pat_simulation/models/manipulators/{base_link,gripper_base,link1-link8}.STL
+  src/PAT_digital_twin-main/src/digital_twin_viz/meshes/{base_link,gripper_base,link1-link8}.STL
+  Taken from AgileX Robotics' public Piper repository. They are not covered by
+  this project's licence and remain under the terms of that repository.
+
+PAT digital twin viewer
+  src/PAT_digital_twin-main/
+  An RViz digital twin of the PAT platform, which supplied the CAD meshes. It
+  keeps its own licence declaration (MIT, in its setup.py and package.xml).
+
+Dependencies (not distributed in this repository)
+-------------------------------------------------
+MuJoCo (Apache-2.0), ROS 2 (Apache-2.0), acados, HPIPM and BLASFEO (BSD-2-Clause)
+and Eigen (MPL-2.0) are fetched and built separately by docker/Dockerfile or
+installed by the user. Their licences apply to them.
