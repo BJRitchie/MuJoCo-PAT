@@ -1,0 +1,31 @@
+\begin{tabular}{@{}p{4.3cm}p{7.2cm}r@{}}
+\toprule
+setting & what it does & value \\
+\midrule
+\multicolumn{3}{@{}l}{\textbf{Physics (MuJoCo, scene MJCF)}} \\
+\texttt{option timestep} & physics step, the same in the live simulator and the bench & 0.002\,s \\
+\texttt{option integrator} & numerical integrator & \texttt{RK4} \\
+\texttt{option gravity} & off: the air-bearing table as a planar microgravity analogue & \texttt{0, 0, 0} \\
+\texttt{sim\_rate\_hz} & physics rate of the live simulator & 500\,Hz \\
+\texttt{pub\_rate\_hz} & rate the joint states, the odometry and \texttt{/clock} are published & 100\,Hz \\
+\texttt{imu\_rate\_hz} & rate the IMU is sampled and published (flight overlay) & 500\,Hz \\
+\texttt{control\_hz} & arm control rate (live and bench: 10\,ms ticks) & 100\,Hz \\
+\addlinespace
+\multicolumn{3}{@{}l}{\textbf{Table and plant}} \\
+\texttt{chaser\_damping} & table drag on $x$, $y$, yaw [N\,s/m, N\,m\,s/rad]; every study sets 0 (frictionless) except the damping study & [0.05, 0.05, 0.02] \\
+\texttt{chaser\_frictionloss} & dry friction on the same three axes & 0 (each) \\
+\texttt{arm\_torque\_timeout} & an arm command older than this is zeroed, as a motor driver's watchdog would & 0.1\,s \\
+\texttt{initial\_arm\_qpos} & start pose of joints 2, 3, 5, each arm: 35, -15, 0\,deg & [0.6109, -0.2618, 0]\,rad \\
+\texttt{sensor\_seed} & noise seed; the live runs and the bench set it per repeat & 20251014 \\
+\addlinespace
+\multicolumn{3}{@{}l}{\textbf{Chaser model (xacro)}} \\
+bus mass & the PAT servicer bus & 49.22\,kg \\
+bus $I_{zz}$ & yaw inertia of the bus about its centre & 2.0322\,kg\,m$^2$ \\
+arm joints & two planar arms, three revolute joints each (2, 3, 5 of the Piper; 1, 4, 6 welded) & 3 per arm \\
+arm segments & joint 2 to 3, joint 3 to 5, joint 5 to EE & [0.285, 0.252, 0.091]\,m \\
+arm moving mass & mass that joint 2 carries, each arm & 2.94\,kg \\
+joint range & MJCF limits of joints 2, 3, 5 (the controllers keep 0.05 rad inside them) & [0, 3.14; -2.967, 0; -1.22, 1.22]\,rad \\
+motor ctrlrange & MJCF actuator limit of joints 2, 3, 5; the controllers clamp to \texttt{model\_tau\_max} (0.25\,N\,m) & [10, 10, 5]\,N\,m \\
+target mass & the client mock-up, its centre 0.9\,m ahead of the chaser's & 20\,kg \\
+\bottomrule
+\end{tabular}

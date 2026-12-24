@@ -1,18 +1,18 @@
 \begin{tabular}{lrrrrr}
 \toprule
- & \multicolumn{3}{c}{control tick [\textmu s]} & worst / & ticks \\
+ & \multicolumn{3}{c}{control tick [\textmu s]} & longest / & ticks \\
 \cmidrule(lr){2-4}
- & mean & p99 & worst & period & over 10\,ms \\
+ & mean & p99 & longest & period & over 10\,ms \\
 \midrule
 \multicolumn{6}{l}{\emph{bench: DGX, pinned, simulated time waits (1$\times$ circle, 5 runs)}} \\
-SQP-NMPC & 581 & 646 & 846 & 8.5\,\% & 0 \\
-LMPC & 459 & 522 & 785 & 7.8\,\% & 0 \\
-OMPC & 3.35 & 3.55 & 18 & 0.2\,\% & 0 \\
-SMC & 3.61 & 3.91 & 19.6 & 0.2\,\% & 0 \\
+SQP-NMPC & 574 & 678 & 1634 & 16\,\% & 0 \\
+LMPC & 453 & 560 & 1344 & 13\,\% & 0 \\
+OMPC & 3.34 & 3.55 & 17.7 & 0.2\,\% & 0 \\
+SMC & 3.59 & 4.64 & 32 & 0.3\,\% & 0 \\
 \midrule
 \multicolumn{6}{l}{\emph{live: DGX, \texttt{SCHED\_FIFO} 80, real time (444 trials, 37 cells)}} \\
 SQP-NMPC & 813 & 2729 & 4244 & 42\,\% & 0 \\
-LMPC & 715 & 2619 & 3697 & 37\,\% & 0 \\
+LMPC & 635 & 2501 & 3655 & 37\,\% & 0 \\
 OMPC & 28.8 & 104 & 260 & 2.6\,\% & 0 \\
 SMC & 32.3 & 118 & 286 & 2.9\,\% & 0 \\
 \midrule
